@@ -4,6 +4,8 @@ import { z } from "zod";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
 
 const BASE = "https://intervals.icu/api/v1";
+// A multiple of 3, so the parts' base64 also joins up as text. About 128 KB each once encoded.
+const FILE_PART = 96_000;
 
 export class MyMCP extends McpAgent {
   server = new McpServer({ name: "Intervals.icu", version: "1.0.0" });
@@ -27,6 +29,16 @@ export class MyMCP extends McpAgent {
     }
   }
 
+  // intervals.icu may send the stored file gzipped or plain; the answer is always gzipped.
+  private async activityFile(id: string) {
+    const res = await fetch(`${BASE}/activity/${id}/file`, { headers: { Authorization: this.authHeader() } });
+    if (!res.ok) throw new Error(`intervals.icu ${res.status}: no original file for ${id}`);
+    const raw = new Uint8Array(await res.arrayBuffer());
+    if (raw[0] === 0x1f && raw[1] === 0x8b) return raw;
+    const zipped = new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"));
+    return new Uint8Array(await new Response(zipped).arrayBuffer());
+  }
+
   async init() {
     const athlete = this.env.INTERVALS_ATHLETE_ID;
 
@@ -37,6 +49,23 @@ export class MyMCP extends McpAgent {
         const oldest = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
         const data = await this.icu(`/athlete/${athlete}/activities?oldest=${oldest}`);
         return { content: [{ type: "text", text: JSON.stringify(data) }] };
+      },
+    );
+
+    this.server.tool(
+      "getActivityFile",
+      "The watch's original FIT file for one activity, as gzip in base64, in parts. For pages and scripts that parse FIT; not useful to read as text.",
+      {
+        id: z.string().regex(/^i?\d+$/).describe("Activity id from getRecentActivities"),
+        part: z.number().int().min(0).optional().describe("Which part, from 0. The answer says how many there are."),
+      },
+      { readOnlyHint: true },
+      async ({ id, part = 0 }) => {
+        const file = await this.activityFile(id);
+        const parts = Math.max(1, Math.ceil(file.length / FILE_PART));
+        if (part >= parts) throw new Error(`This file has ${parts} part(s)`);
+        const data = Buffer.from(file.subarray(part * FILE_PART, (part + 1) * FILE_PART)).toString("base64");
+        return { content: [{ type: "text", text: JSON.stringify({ id, part, parts, data }) }] };
       },
     );
 

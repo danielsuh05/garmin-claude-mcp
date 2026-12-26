@@ -63,6 +63,7 @@ You will see a password page. Enter your `MCP_PASSWORD`. Once connected on web, 
 | Tool | What it does |
 | --- | --- |
 | `getRecentActivities` | Recent training history |
+| `getActivityFile` | The watch's original FIT file for one activity, in parts, for pages that draw it |
 | `getWellness` | Sleep, HRV, resting HR, recovery signals |
 | `listUpcomingEvents` | What is already on the calendar |
 | `createWorkout` | Writes a structured workout, which syncs to Garmin |
